@@ -184,10 +184,30 @@ async function scrapeSite(site) {
 
 // ---------- core check ----------
 
+// Alert whenever a product is in stock now but wasn't last time we looked.
+// That covers out-of-stock -> in-stock, unknown -> in-stock (a check that
+// couldn't read the status must not swallow the next restock), and a brand-new
+// product that shows up already in stock. The only exception is the very first
+// scan of a site, when everything is "new" and we have nothing to compare to.
+function isRestock(prev, product, siteHasHistory) {
+  if (product.inStock !== true) return false;
+  if (!prev) return siteHasHistory;
+  return prev.inStock !== true;
+}
+
 async function checkSite(site, state) {
   log(`Checking ${site.name}...`);
   const products = await scrapeSite(site);
   log(`${site.name}: found ${products.length} product(s)`);
+
+  // Zero products means we got a bot-check/error page instead of the shop.
+  // Count it as a failure so the "failed N times in a row" email can fire,
+  // instead of silently reporting success while seeing nothing.
+  if (products.length === 0) {
+    throw new Error('no products found on the page (blocked by bot protection or the page layout changed?)');
+  }
+
+  const siteHasHistory = Boolean(state[site.key]) && Object.keys(state[site.key]).length > 0;
 
   if (!state[site.key]) state[site.key] = {};
 
@@ -198,7 +218,7 @@ async function checkSite(site, state) {
 
     const prev = state[site.key][product.link];
 
-    if (prev && prev.inStock === false && product.inStock === true) {
+    if (isRestock(prev, product, siteHasHistory)) {
       log(`RESTOCK DETECTED: "${product.name}" on ${site.name}`);
       await sendRestockAlert(site, product);
     }
@@ -268,4 +288,8 @@ async function main() {
   log(`Monitor running. Checking every ${CHECK_INTERVAL_MS / 60000} minutes.`);
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = { isRestock, parseProducts };
